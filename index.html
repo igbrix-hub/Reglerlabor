@@ -1,0 +1,91 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Regler-Labor</title><meta name="claude:search" content="Simulator zum Vergleich von Steuerung, Zweipunkt-, P-, PI- und PID-Regler an einem Förderband und einer Ölheizung. Man stellt Parameter ein und beobachtet Kurven und Kennwerte.">
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#17202a;--mut:#5d6b7a;--line:#d5dce3;--acc:#0b6e99;--u:#c4621a;--w:#2e7d4f;--pin:#8a94a0}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11161c;--card:#1a222b;--ink:#e8edf2;--mut:#9aa8b6;--line:#2e3944;--acc:#4bb8e3;--u:#f0a062;--w:#6fcf97;--pin:#6b7682}}
+:root[data-theme="dark"]{--bg:#11161c;--card:#1a222b;--ink:#e8edf2;--mut:#9aa8b6;--line:#2e3944;--acc:#4bb8e3;--u:#f0a062;--w:#6fcf97;--pin:#6b7682}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:16px}
+main{max-width:900px;margin:auto}h1{font-size:22px;margin:0 0 4px}p{margin:4px 0;color:var(--mut)}
+.c{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px}button{font:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--bg);font-weight:600}
+label{display:block;margin-top:8px}input[type=range]{width:100%;height:32px;accent-color:var(--acc)}
+canvas{width:100%;display:block}.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.k div{border:1px solid var(--line);border-radius:8px;padding:8px}.k b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.k span{color:var(--mut);font-size:13px}
+.leg{font-size:13px;color:var(--mut);display:flex;gap:14px;flex-wrap:wrap}.leg i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+</style></head><body><main>
+<h1>Regler-Labor · MechaTech Retrofit</h1>
+<p>Stelle eine Regelart ein, schalte die Störung zu und beobachte. Vereinfachtes Modell, keine Messwerte der echten Anlage.</p>
+<div class="c"><div class="row" id="st"></div><div class="row" id="md" style="margin-top:8px"></div><div id="sl"></div>
+<label><input type="checkbox" id="z" checked> <span id="zl"></span></label></div>
+<div class="c"><canvas id="cy" height="300"></canvas><div class="leg"><span><i style="background:var(--w)"></i>Sollwert w</span><span><i style="background:var(--acc)"></i>Regelgröße x</span><span><i style="background:var(--pin)"></i>gemerkte Kurve</span></div>
+<canvas id="cu" height="130"></canvas><div class="leg"><span><i style="background:var(--u)"></i>Stellgröße y in %</span></div></div>
+<div class="c"><div class="k" id="kp"></div><div class="row" style="margin-top:8px"><button id="pin">Kurve merken (zum Vergleich)</button><button id="clr">Vergleich löschen</button></div></div>
+</main><script>
+const ST={
+ A:{name:"Station A: Förderband",unit:"m/s",w:3.0,dur:20,dt:0.01,tz:10,T:1,dead:0.1,ymin:0,ymax:5,dec:2,
+    zLabel:"15-kg-Bauteile aufs Band (ab 10 s)",
+    ss:(u,z)=>0.05*u-(z?0.6:0),start:0,kp:100,tn:1,tv:0.1,hy:0.2,kpMax:400,tnMax:5,tvMax:0.5,hyMax:1},
+ B:{name:"Station B: Hydrauliköl",unit:"°C",w:40,dur:600,dt:0.1,tz:300,T:60,dead:3,ymin:0,ymax:70,dec:1,
+    zLabel:"Hallentor auf, Umgebung 5 statt 15 °C (ab 300 s)",
+    ss:(u,z)=>(z?5:15)+0.5*u,start:15,kp:10,tn:60,tv:2,hy:4,kpMax:60,tnMax:200,tvMax:20,hyMax:10}
+};
+function simulate(key,mode,p,dist){
+ const s=ST[key],n=Math.round(s.dur/s.dt),nd=Math.round(s.dead/s.dt);
+ let x=s.start,I=0,on=false,sw=0,last=x;const t=[],y=[],u=[],buf=new Array(nd).fill(0);
+ for(let i=0;i<=n;i++){
+  const tm=i*s.dt,z=dist&&tm>=s.tz,e=s.w-x;let o=0;
+  if(mode==="S") o=(s.w-s.ss(0,false))/(s.ss(1,false)-s.ss(0,false));
+  else if(mode==="Z"){const was=on;if(x<s.w-p.hy/2)on=true;else if(x>s.w+p.hy/2)on=false;if(on!==was&&i>0)sw++;o=on?100:0;}
+  else{
+   const P=p.kp*e,D=mode==="PID"?-p.kp*p.tv*(x-last)/s.dt:0;
+   if(mode!=="P"){const In=I+p.kp/p.tn*e*s.dt;const r=P+In+D;if((r<=100&&r>=0)||(r>100&&e<0)||(r<0&&e>0))I=In;}
+   o=P+(mode!=="P"?I:(s.w-s.ss(0,false))/(s.ss(1,false)-s.ss(0,false)))+D;
+  }
+  o=Math.max(0,Math.min(100,o));last=x;
+  t.push(tm);y.push(x);u.push(o);
+  buf.push(o);const ud=buf.shift();
+  x+=(s.ss(ud,z)-x)*s.dt/s.T;
+ }
+ const i1=Math.round(s.tz/s.dt)-1;
+ const mean=(a,b)=>{let m=0;for(let i=a;i<b;i++)m+=y[i];return m/(b-a)};
+ const q=Math.round(n*0.1);
+ const before=mean(i1-q,i1),after=mean(n-q,n);
+ return {t,y,u,sw,before,after,over:Math.max(0,Math.max(...y.slice(0,i1))-s.w),
+   minA:Math.min(...y.slice(n-q)),maxA:Math.max(...y.slice(n-q))};
+}
+
+
+const $=id=>document.getElementById(id);let key="A",mode="S",pin=null,par={};
+for(const k in ST){const s=ST[k];par[k]={kp:s.kp,tn:s.tn,tv:s.tv,hy:s.hy}}
+const MD={S:"Steuerung",Z:"Zweipunktregler",P:"P-Regler",PI:"PI-Regler",PID:"PID-Regler"};
+function buttons(el,o,cur,set){$(el).innerHTML="";for(const k in o){const b=document.createElement("button");b.textContent=o[k];b.setAttribute("aria-pressed",k===cur);b.onclick=()=>{set(k);ui()};$(el).appendChild(b)}}
+function ui(){const s=ST[key];
+ buttons("st",{A:ST.A.name,B:ST.B.name},key,k=>{key=k;pin=null});buttons("md",MD,mode,k=>mode=k);
+ $("zl").textContent="Störung: "+s.zLabel;const sl=$("sl");sl.innerHTML="";
+ const d={hy:["Hysterese (Schaltdifferenz) in "+s.unit,s.hyMax/100,s.hyMax],kp:["Verstärkung Kp",s.kpMax/100,s.kpMax],tn:["Nachstellzeit Tn in s (klein = I-Anteil stark)",s.tnMax/100,s.tnMax],tv:["Vorhaltzeit Tv in s",0,s.tvMax]};
+ const use={S:[],Z:["hy"],P:["kp"],PI:["kp","tn"],PID:["kp","tn","tv"]}[mode];
+ for(const n of use){const [txt,min,max]=d[n],l=document.createElement("label"),r=document.createElement("input");
+  r.type="range";r.min=min;r.max=max;r.step=max/100;r.value=par[key][n];const o=document.createElement("span");o.textContent=txt+": "+par[key][n];
+  r.oninput=()=>{par[key][n]=+(+r.value).toFixed(3);o.textContent=txt+": "+par[key][n];draw()};l.append(o,r);sl.appendChild(l)}
+ draw()}
+$("z").onchange=draw;
+$("pin").onclick=()=>{pin=simulate(key,mode,par[key],$("z").checked);draw()};$("clr").onclick=()=>{pin=null;draw()};
+function plot(cv,s,h,ymin,ymax,lines,unit){const r=devicePixelRatio||1,W=cv.clientWidth;cv.width=W*r;cv.height=h*r;cv.style.height=h+"px";
+ const g=cv.getContext("2d");g.scale(r,r);const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+ const X=t=>40+(W-48)*t/s.dur,Y=v=>8+(h-30)*(1-(v-ymin)/(ymax-ymin));g.font="12px system-ui";g.fillStyle=css("--mut");g.strokeStyle=css("--line");
+ for(let i=0;i<=5;i++){const v=ymin+(ymax-ymin)*i/5;g.beginPath();g.moveTo(40,Y(v));g.lineTo(W-8,Y(v));g.stroke();g.fillText(+v.toFixed(1),4,Y(v)+4)}
+ for(let i=0;i<=4;i++){const t=s.dur*i/4;g.fillText(t+" s",X(t)-(i===4?34:8),h-6)}
+ g.fillText(unit,44,16);if($("z").checked){g.setLineDash([4,4]);g.strokeStyle=css("--mut");g.beginPath();g.moveTo(X(s.tz),8);g.lineTo(X(s.tz),h-22);g.stroke();g.setLineDash([]);g.fillText("Störung",X(s.tz)+4,h-28)}
+ for(const [t,v,c] of lines){g.strokeStyle=css(c);g.lineWidth=2;g.beginPath();for(let i=0;i<t.length;i++)i?g.lineTo(X(t[i]),Y(v[i])):g.moveTo(X(t[i]),Y(v[i]));g.stroke()}}
+function draw(){const s=ST[key],z=$("z").checked,r=simulate(key,mode,par[key],z);
+ const L=[[[0,s.dur],[s.w,s.w],"--w"]];if(pin)L.push([pin.t,pin.y,"--pin"]);L.push([r.t,r.y,"--acc"]);
+ plot($("cy"),s,300,s.ymin,s.ymax,L,s.unit);plot($("cu"),s,130,0,100,[[r.t,r.u,"--u"]],"%");
+ const f=v=>v.toFixed(s.dec).replace(".",",")+" "+s.unit;
+ const val=(a)=>mode==="Z"?"Ø "+f(a):f(a);
+ const k=[["Sollwert w",f(s.w)],["x vor der Störung",val(r.before)],[z?"x am Ende (mit Störung)":"x am Ende",val(r.after)],["Regelabweichung e = w − x am Ende",f(s.w-r.after)],["Schwankung am Ende",f(r.minA)+" … "+f(r.maxA)],["Überschwingen am Anfang",f(r.over)]];
+ if(mode==="Z")k.push(["Schaltvorgänge",r.sw]);
+ $("kp").innerHTML=k.map(([a,b])=>"<div><span>"+a+"</span><b>"+b+"</b></div>").join("")}
+addEventListener("resize",draw);ui();
+</script></body></html>
+</body></html>
